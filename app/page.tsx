@@ -6,6 +6,7 @@ const experiments = [
   { href: '/fireworks', title: 'Шинэ жилийн салют', note: 'Пуужин, дэлбэрэлт, гэрэлтэх 2027' },
   { href: '/fire', title: 'ASCII гал', note: 'Дэгдэх гал, хулгана/хуруугаар дулаан нэмнэ' },
   { href: '/webcam', title: 'ASCII камер', note: 'Webcam дүрсийг ASCII болгоно, өнгөт/ногоон горим' },
+  { href: '/rpg', title: 'ASCII ойн RPG', note: 'WASD-ээр баатраа ой дундуур алхуулна' },
 ]
 
 export default function Home() {
