@@ -38,26 +38,74 @@ function kit() {
 
 // ---------- hero ----------
 
-export type HeroRig = Rig & { tip: THREE.Object3D; armR: THREE.Group }
+export type Attack = 'slash' | 'spin' | 'thrust' | 'cast'
+// Heroes are posed with pose(walk phase, gait, now) and play attacks with attack(kind, now).
+// `tip` is where attacks start: the staff tip or the katana point.
+export type HeroRig = {
+  root: THREE.Group
+  mats: THREE.MeshStandardMaterial[]
+  tip: THREE.Object3D
+  pose: (walk: number, gait: number, now: number) => void
+  attack: (kind: Attack, now: number) => void
+}
+const ATTACK_DUR: Record<Attack, number> = { slash: 0.2, spin: 0.5, thrust: 0.25, cast: 0.3 }
 
-export function makeHero(): HeroRig {
-  const { mats, mat, mesh, pivot, shadows } = kit()
+// Shared humanoid: legs, arms on shoulder pivots, walk cycle. Callers dress it.
+function humanoid(k: ReturnType<typeof kit>, legMat: THREE.Material, armMat: THREE.Material, handMat: THREE.Material) {
+  const { mesh, pivot } = k
+  const root = new THREE.Group()
+  const body = pivot(root, 0, 0, 0) // bobs while walking, spins for whirlwind attacks
+  const legGeo = new THREE.CapsuleGeometry(0.13, 0.55, 4, 8).translate(0, -0.42, 0)
+  const hips = [-0.16, 0.16].map((x) => {
+    const p = pivot(body, x, 0.92, 0)
+    mesh(legGeo, legMat, p)
+    return p
+  })
+  const armGeo = new THREE.CapsuleGeometry(0.085, 0.45, 4, 8).translate(0, -0.3, 0)
+  const handGeo = new THREE.SphereGeometry(0.08, 8, 6).translate(0, -0.6, 0)
+  const [armL, armR] = [-0.38, 0.38].map((x) => {
+    const p = pivot(body, x, 1.56, 0)
+    mesh(armGeo, armMat, p)
+    mesh(handGeo, handMat, p)
+    return p
+  })
+  let atk: Attack | null = null
+  let atkT0 = 0
+  return {
+    root,
+    body,
+    hips,
+    armL,
+    armR,
+    attack: (kind: Attack, now: number) => {
+      atk = kind
+      atkT0 = now
+    },
+    // Walk cycle; returns the current attack and its progress (0..1), or null.
+    walkPose: (walk: number, gait: number, now: number) => {
+      const sw = Math.sin(walk) * Math.min(1, gait * 1.5)
+      body.position.y = gait > 0 ? Math.abs(Math.cos(walk)) * 0.06 : 0
+      hips[0].rotation.x = sw * 0.7
+      hips[1].rotation.x = -sw * 0.7
+      armL.rotation.set(-sw * 0.6, 0, 0)
+      body.rotation.y = 0
+      if (atk && now - atkT0 > ATTACK_DUR[atk]) atk = null
+      return { atk, k: atk ? (now - atkT0) / ATTACK_DUR[atk] : 0, sw }
+    },
+  }
+}
+
+// Mage: hooded red cloak and a staff with a glowing tip.
+export function makeMage(): HeroRig {
+  const k = kit()
+  const { mats, mat, mesh, pivot, shadows } = k
   const armor = mat(0x3a3d4a)
   const cloth = mat(0x9a2a24)
   const skin = mat(0xe8bc94)
-  const boots = mat(0x1e1812)
-  const root = new THREE.Group()
-  const body = pivot(root, 0, 0, 0) // bobs while walking
-
-  const legGeo = new THREE.CapsuleGeometry(0.13, 0.55, 4, 8).translate(0, -0.42, 0)
+  const h = humanoid(k, armor, armor, skin)
+  const { root, body, hips, armR } = h
   const bootGeo = new THREE.BoxGeometry(0.22, 0.16, 0.34).translate(0, -0.86, 0.05)
-  const hips = [-0.16, 0.16].map((x) => {
-    const p = pivot(body, x, 0.92, 0)
-    mesh(legGeo, armor, p)
-    mesh(bootGeo, boots, p)
-    return p
-  })
-
+  for (const hip of hips) mesh(bootGeo, mat(0x1e1812), hip)
   mesh(new THREE.CapsuleGeometry(0.28, 0.42, 4, 10), armor, body, 0, 1.3, 0)
   mesh(new THREE.BoxGeometry(0.9, 0.14, 0.36), cloth, body, 0, 1.62, 0) // shoulder mantle
   const cape = mesh(new THREE.ConeGeometry(0.52, 1.15, 12, 1, true), mat(0x9a2a24, { side: THREE.DoubleSide }), body, 0, 1.08, -0.12)
@@ -66,33 +114,142 @@ export function makeHero(): HeroRig {
   const hood = mesh(new THREE.SphereGeometry(0.25, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.6), cloth, body, 0, 1.87, -0.03)
   hood.rotation.x = -0.65 // tipped back so the face shows
 
-  const armGeo = new THREE.CapsuleGeometry(0.085, 0.45, 4, 8).translate(0, -0.3, 0)
-  const handGeo = new THREE.SphereGeometry(0.08, 8, 6).translate(0, -0.6, 0)
-  const [armL, armR] = [-0.38, 0.38].map((x) => {
-    const p = pivot(body, x, 1.56, 0)
-    mesh(armGeo, armor, p)
-    mesh(handGeo, skin, p)
-    return p
-  })
-
-  // Staff in the right hand with a glowing tip; attacks fire from the tip.
   const staff = pivot(armR, 0, -0.6, 0)
   staff.rotation.x = Math.PI / 2
   mesh(new THREE.CylinderGeometry(0.035, 0.035, 1.6, 6).translate(0, 0.3, 0), mat(0x5a4028), staff)
   const tip = mesh(new THREE.SphereGeometry(0.09, 10, 8), new THREE.MeshBasicMaterial({ color: 0xbfc8ff }), staff, 0, 1.12, 0)
-
   shadows(root)
   return {
     root,
     mats,
     tip,
-    armR,
-    animate: (walk, gait) => {
-      const sw = Math.sin(walk) * Math.min(1, gait * 1.5)
-      body.position.y = gait > 0 ? Math.abs(Math.cos(walk)) * 0.06 : 0
-      hips[0].rotation.x = sw * 0.7
-      hips[1].rotation.x = -sw * 0.7
-      armL.rotation.x = -sw * 0.6
+    attack: h.attack,
+    pose: (walk, gait, now) => {
+      const { atk, sw } = h.walkPose(walk, gait, now)
+      armR.rotation.set(atk ? -1.5 : -0.35 + sw * 0.2, 0, 0) // thrust the staff forward when casting
+    },
+  }
+}
+
+// Samurai, after the "dokkaebi" look: pale glowing white durumagi robe with wide sleeves, a gat hat
+// whose wide brim is ringed with light, bead chin strings, a topknot, and a red-glowing katana.
+export function makeSamurai(): HeroRig {
+  const k = kit()
+  const { mats, mat, mesh, pivot, shadows } = k
+  const WHITE = 0xa8aec2 // light grey, not pure white, so moonlit folds keep a range of glyphs
+  const GLOW = 0xc8d0e8 // self-glow so the figure reads as a pale ghost at night
+  const robe = mat(WHITE, { emissive: GLOW, side: THREE.DoubleSide, roughness: 0.6, flatShading: true })
+  const pants = mat(0x9ca2b4, { emissive: GLOW })
+  const skin = mat(0xf2dccc, { emissive: 0x403028 })
+  const dark = mat(0x16171c)
+  const crimson = mat(0xc0182a, { emissive: 0x400008 })
+  const glows = [robe, pants, skin, crimson]
+  const h = humanoid(k, pants, robe, skin)
+  const { root, body, hips, armL, armR } = h
+
+  // Boots under the robe.
+  const bootGeo = new THREE.BoxGeometry(0.2, 0.12, 0.3).translate(0, -0.88, 0.04)
+  for (const hip of hips) mesh(bootGeo, dark, hip)
+
+  // Robe: lathe profile from the collar down to a flared hem; a dark collar band; crimson sash
+  // with a hanging tie in front.
+  const profile = [
+    [0.12, 1.66],
+    [0.22, 1.62],
+    [0.29, 1.52],
+    [0.28, 1.3],
+    [0.25, 1.12],
+    [0.3, 0.86],
+    [0.38, 0.55],
+    [0.46, 0.22],
+    [0.48, 0.16],
+  ].map(([r, y]) => new THREE.Vector2(r, y))
+  // Pleats: ripple the lathe radius around the skirt so folds catch light and break into varied glyphs.
+  const robeGeo = new THREE.LatheGeometry(profile, 32)
+  const rp = robeGeo.attributes.position
+  for (let i = 0; i < rp.count; i++) {
+    const y = rp.getY(i)
+    if (y > 1.15) continue
+    const a = Math.atan2(rp.getZ(i), rp.getX(i))
+    const f = 1 + 0.07 * Math.sin(a * 9) * Math.min(1, (1.15 - y) * 2)
+    rp.setX(i, rp.getX(i) * f)
+    rp.setZ(i, rp.getZ(i) * f)
+  }
+  robeGeo.computeVertexNormals()
+  mesh(robeGeo, robe, body)
+  mesh(new THREE.TorusGeometry(0.15, 0.035, 6, 16).rotateX(Math.PI / 2), dark, body, 0, 1.64, 0)
+  mesh(new THREE.TorusGeometry(0.26, 0.05, 6, 20).rotateX(Math.PI / 2), crimson, body, 0, 1.12, 0)
+  mesh(new THREE.BoxGeometry(0.07, 0.42, 0.03), crimson, body, 0.06, 0.92, 0.27)
+  mesh(new THREE.BoxGeometry(0.07, 0.34, 0.03), crimson, body, -0.03, 0.95, 0.27)
+
+  // Wide hanbok sleeves over the plain arms, open at the cuff.
+  const sleeve = new THREE.CylinderGeometry(0.11, 0.21, 0.56, 12, 1, true).translate(0, -0.3, 0)
+  mesh(sleeve, robe, armL)
+  mesh(sleeve, robe, armR)
+
+  // Head with a topknot.
+  mesh(new THREE.SphereGeometry(0.16, 16, 12), skin, body, 0, 1.8, 0.01)
+  mesh(new THREE.SphereGeometry(0.07, 8, 6), dark, body, 0, 1.94, -0.04)
+
+  // Gat: translucent dark crown and brim, a bright ring on the brim edge and a faint inner ring,
+  // plus two bead strings hanging from the brim to the chest.
+  const hat = pivot(body, 0, 1.95, 0)
+  const veil = mat(0x101016, { transparent: true, opacity: 0.4 }) // see-through, so the robe shows from above
+  mesh(new THREE.CylinderGeometry(0.12, 0.15, 0.26, 16), veil, hat, 0, 0.13, 0)
+  mesh(new THREE.CylinderGeometry(0.64, 0.64, 0.02, 40), veil, hat)
+  const ringMat = new THREE.MeshBasicMaterial({ color: 0xf6f8ff })
+  mesh(new THREE.TorusGeometry(0.64, 0.04, 8, 56).rotateX(Math.PI / 2), ringMat, hat)
+  mesh(
+    new THREE.TorusGeometry(0.4, 0.015, 6, 40).rotateX(Math.PI / 2),
+    new THREE.MeshBasicMaterial({ color: 0x9aa4c8, transparent: true, opacity: 0.6 }),
+    hat,
+    0,
+    0.012,
+    0,
+  )
+  mesh(new THREE.TorusGeometry(0.14, 0.02, 6, 20).rotateX(Math.PI / 2), ringMat, hat, 0, 0.26, 0)
+  const bead = new THREE.SphereGeometry(0.025, 6, 4)
+  for (const side of [-1, 1])
+    for (let i = 0; i < 7; i++) {
+      const u = i / 6
+      mesh(bead, dark, body, side * 0.17 * (1 - u), 1.93 - u * 0.42, 0.04 + u * 0.18)
+    }
+
+  // Katana in the right hand: wrapped hilt, gold guard, glowing red blade with an additive halo.
+  const sword = pivot(armR, 0, -0.62, 0.02)
+  mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.3, 6).translate(0, 0.08, 0), dark, sword)
+  mesh(new THREE.CylinderGeometry(0.09, 0.09, 0.025, 12), mat(0x8a7a4a), sword, 0, 0.24, 0)
+  mesh(new THREE.BoxGeometry(0.05, 1.05, 0.02).translate(0, 0.78, 0), new THREE.MeshBasicMaterial({ color: 0xff4040 }), sword)
+  mesh(
+    new THREE.BoxGeometry(0.18, 1.12, 0.12).translate(0, 0.78, 0),
+    new THREE.MeshBasicMaterial({ color: 0xff2030, transparent: true, opacity: 0.35, blending: THREE.AdditiveBlending, depthWrite: false }),
+    sword,
+  )
+  const tip = pivot(sword, 0, 1.32, 0)
+  shadows(root)
+  return {
+    root,
+    mats,
+    tip,
+    attack: h.attack,
+    pose: (walk, gait, now) => {
+      const { atk, k: p, sw } = h.walkPose(walk, gait, now)
+      for (const m of glows) m.emissiveIntensity = Math.max(m.emissiveIntensity, 0.22) // faint ghostly glow
+      // Idle: blade held low and forward. Slash sweeps right-to-left; thrust stabs; spin turns the body.
+      if (atk === 'slash') {
+        armR.rotation.set(-1.4, 0, 1.2 - p * 2.6)
+        sword.rotation.set(0.3, 0, 0)
+      } else if (atk === 'thrust') {
+        armR.rotation.set(-1.55 - Math.sin(p * Math.PI) * 0.1, 0, 0)
+        sword.rotation.set(1.5, 0, 0)
+      } else if (atk === 'spin') {
+        body.rotation.y = p * Math.PI * 2
+        armR.rotation.set(-1.4, 0, 1.4)
+        sword.rotation.set(0.2, 0, 0)
+      } else {
+        armR.rotation.set(-0.5 + sw * 0.15, 0, 0.15)
+        sword.rotation.set(1.1, 0, 0)
+      }
     },
   }
 }

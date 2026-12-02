@@ -49,6 +49,20 @@ export interface Game {
   hurtHero: (dmg: number) => void
   addEffect: (e: EffectSpec) => void
   addProjectile: (p: ProjectileSpec) => void
+  facing: THREE.Vector3 // unit x/z direction the hero faces (toward the cursor while attacking)
+  // Move the hero quickly to `to` over `dur` seconds (game handles collision); the hero cannot be
+  // hurt while dashing.
+  dash: (to: THREE.Vector3, dur: number) => void
+  // Temporary multipliers on damage (g.power is scaled while active) and move speed. `spirit`
+  // also switches the screen to the green "spirit" ASCII mode for the duration.
+  buff: (o: { power?: number; speed?: number; dur: number; spirit?: boolean }) => void
+  swing: (kind: 'slash' | 'spin' | 'thrust') => void // play a sword animation (samurai only)
+}
+
+// A playable hero: its skill bar and its Mouse1 attack.
+export type Kit = {
+  skills: Skill[]
+  base: { cd: number; cast: (g: Game) => void }
 }
 
 export type Skill = {

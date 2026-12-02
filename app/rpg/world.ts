@@ -81,6 +81,14 @@ function cutCanopy(mat: THREE.MeshStandardMaterial) {
 }
 export type Obstacles = Map<string, { x: number; z: number; r: number }[]>
 const cellKey = (x: number, z: number) => `${Math.floor(x / 8)},${Math.floor(z / 8)}`
+// Register a round obstacle (trunk, pillar, wall segment) for collision.
+export function addObstacle(obstacles: Obstacles, x: number, z: number, r: number) {
+  const key = cellKey(x, z)
+  if (!obstacles.has(key)) obstacles.set(key, [])
+  obstacles.get(key)!.push({ x, z, r })
+}
+// The Joseon village (village.ts) occupies this radius around the origin; no forest there.
+export const VILLAGE_R = 42
 
 // Jittered grid with noise-driven density: thick forest in places, glades in others, pines vs
 // broadleaf by region; trails, lakes and the spawn glade stay open.
@@ -100,7 +108,7 @@ function plantForest(): Tree[] {
       else continue
       const s = 0.75 + hash(gx + 7, gz + 11) * 0.6
       const clear = kind < 2 ? 2.2 * s : 1
-      if (trailDist(x, z) < TRAIL_W + clear || lakeDist(x, z) < clear || Math.hypot(x, z) < 9) continue
+      if (trailDist(x, z) < TRAIL_W + clear || lakeDist(x, z) < clear || Math.hypot(x, z) < VILLAGE_R) continue
       trees.push({ x, z, kind, s, rot: hash(gz + 3, gx + 5) * Math.PI * 2 })
     }
   return trees
@@ -231,11 +239,7 @@ export function buildWorld(scene: THREE.Scene): Obstacles {
   instanced(new THREE.DodecahedronGeometry(1, 0), 0x767b90, rocks, 1, (t) => [0, 0.15, 0, 0.7 * t.s, 0.45 * t.s, 0.6 * t.s])
 
   const obstacles: Obstacles = new Map()
-  for (const t of trees) {
-    const key = cellKey(t.x, t.z)
-    if (!obstacles.has(key)) obstacles.set(key, [])
-    obstacles.get(key)!.push({ x: t.x, z: t.z, r: [0.3, 0.38, 0.75, 0.7][t.kind] * t.s })
-  }
+  for (const t of trees) addObstacle(obstacles, t.x, t.z, [0.3, 0.38, 0.75, 0.7][t.kind] * t.s)
   return obstacles
 }
 

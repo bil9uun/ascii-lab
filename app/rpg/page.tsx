@@ -17,7 +17,7 @@ export default function RpgPage() {
         ← ascii lab
       </Link>
       <p className="pointer-events-none absolute bottom-4 right-4 font-mono text-xs text-zinc-600">
-        WASD — алхах · Mouse1 — довтлох · 1–0 — ур чадвар
+        WASD — алхах · Mouse1 — довтлох · 1–0 — ур чадвар · Wheel — ойртуулах
       </p>
     </main>
   )

@@ -3,9 +3,11 @@
 import { useEffect, useRef, useState } from 'react'
 import * as THREE from 'three'
 import { BG, createAsciiPass } from './ascii-pass'
-import { makeBoar, makeDeer, makeDragon, makeHero, makeWolf, type Rig } from './models'
+import { makeBoar, makeDeer, makeDragon, makeMage, makeSamurai, makeWolf, type Rig } from './models'
 import { BASE_ATTACK, SKILLS, burstFx, fireballObj } from './skills'
-import type { EffectSpec, Game, ProjectileSpec, Target } from './types'
+import { SAMURAI } from './skills-samurai'
+import type { EffectSpec, Game, Kit, ProjectileSpec, Target } from './types'
+import { buildVillage } from './village'
 import { LAKES, buildWorld, canopyCut, collide, isOpen } from './world'
 
 // ASCII forest RPG: walk with WASD, Mouse1 attacks, 1–0 cast skills that unlock as you level up.
@@ -13,13 +15,22 @@ import { LAKES, buildWorld, canopyCut, collide, isOpen } from './world'
 
 const SPEED = 6.5 // hero speed, units per second
 const HERO_R = 0.35
-const CAM_OFFSET = new THREE.Vector3(0, 21, 7) // nearly top-down, slightly from the south
+// Camera: mouse wheel blends from the default nearly top-down view to a close, low cinematic view.
+const CAM_FAR = new THREE.Vector3(0, 21, 7)
+const CAM_NEAR = new THREE.Vector3(0, 4.8, 8.2)
 const MOON_OFFSET = new THREE.Vector3(-26, 20, -20) // low moon from the upper left: long shadows
 const FLIES = 40
 const ANIMALS_NEAR = 12 // keep about this many animals within 70 units of the hero
 const DRAGON_LEVEL = 3 // dragons start appearing at this hero level
 const LIGHT_POOL = 16 // fixed number of point lights; see adoptLights
-const SAVE_KEY = 'ascii-rpg-save' // level and XP persist in localStorage
+const SAVE_KEY = 'ascii-rpg-save-' // + hero id; level and XP persist in localStorage
+
+type HeroId = 'samurai' | 'mage'
+const KITS: Record<HeroId, Kit> = { samurai: SAMURAI, mage: { skills: SKILLS, base: BASE_ATTACK } }
+const HEROES: { id: HeroId; name: string; note: string }[] = [
+  { id: 'samurai', name: 'Самурай · Доккэби', note: 'Улаан сэлэмтэй сүнс дайчин. Ойрын тулаан, хурдан цавчилт, сүнсний горим.' },
+  { id: 'mage', name: 'Шидтэн', note: 'Алсын шидэт довтолгоо, энергийн дэлбэрэлт, солир.' },
+]
 const MINI = 150 // minimap size (CSS px)
 const MINI_R = 60 // minimap radius in world units
 const MINI_COLORS: Record<Kind, string> = { wolf: '#a8acb8', boar: '#b07850', deer: '#e0c090', dragon: '#ff4a3a' }
@@ -95,10 +106,14 @@ export default function AsciiRpg() {
   const [level, setLevel] = useState(1)
   const [toast, setToast] = useState<string | null>(null)
   const [dead, setDead] = useState(false)
+  const [heroId, setHeroId] = useState<HeroId | null>(null)
+  const kit = KITS[heroId ?? 'samurai']
 
   useEffect(() => {
     const canvas = ref.current
-    if (!canvas) return
+    if (!canvas || !heroId) return
+    const { skills, base } = KITS[heroId]
+    const saveKey = SAVE_KEY + heroId
 
     const renderer = new THREE.WebGLRenderer({ canvas, antialias: false })
     renderer.shadowMap.enabled = true
@@ -108,9 +123,9 @@ export default function AsciiRpg() {
     // ----- scene -----
     const scene = new THREE.Scene()
     scene.background = BG.clone()
-    scene.fog = new THREE.FogExp2(0x070818, 0.012)
-    scene.add(new THREE.HemisphereLight(0x5a5fb0, 0x0a100c, 2))
-    const moon = new THREE.DirectionalLight(0xb4bcff, 3.8)
+    scene.fog = new THREE.FogExp2(0x05060c, 0.012)
+    scene.add(new THREE.HemisphereLight(0x3c4466, 0x0a0a0a, 1.5))
+    const moon = new THREE.DirectionalLight(0xdfe5ff, 3.2)
     moon.castShadow = true
     moon.shadow.mapSize.set(2048, 2048)
     Object.assign(moon.shadow.camera, { left: -30, right: 30, top: 30, bottom: -30, near: 1, far: 100 })
@@ -118,6 +133,7 @@ export default function AsciiRpg() {
     moon.shadow.normalBias = 0.03
     scene.add(moon, moon.target)
     const obstacles = buildWorld(scene)
+    buildVillage(scene, obstacles)
     const camera = new THREE.PerspectiveCamera(42, 1, 0.5, 200)
 
     // ----- toast -----
@@ -143,14 +159,13 @@ export default function AsciiRpg() {
     }
 
     // ----- hero -----
-    const hero = makeHero()
+    const hero = heroId === 'samurai' ? makeSamurai() : makeMage()
     scene.add(hero.root)
     const pos = new THREE.Vector3()
     const tipPos = new THREE.Vector3()
     const aim = new THREE.Vector3(0, 0, 6)
     let yaw = 0
     let walk = 0
-    let castUntil = 0
     let faceAimUntil = 0
     let lvl = 1
     let xp = 0
@@ -181,7 +196,7 @@ export default function AsciiRpg() {
       virtualLights.sort((a, b) => b.intensity - a.intensity)
       pool.forEach((p, i) => {
         const v = virtualLights[i]
-        p.intensity = v ? v.intensity : 0
+        p.intensity = v ? Math.min(v.intensity, 40) : 0 // cap so big effects don't wash the screen out
         if (!v) return
         p.position.setFromMatrixPosition(v.matrixWorld)
         p.color.copy(v.color)
@@ -289,7 +304,7 @@ export default function AsciiRpg() {
 
     const save = () => {
       try {
-        localStorage.setItem(SAVE_KEY, JSON.stringify({ lvl, xp }))
+        localStorage.setItem(saveKey, JSON.stringify({ lvl, xp }))
       } catch {}
     }
     const gainXp = (n: number) => {
@@ -303,13 +318,12 @@ export default function AsciiRpg() {
       if (!leveled) return save()
       maxHp = maxHpAt(lvl)
       hp = maxHp
-      g.power = 1 + 0.12 * (lvl - 1)
       setLevel(lvl)
       save()
       floatText(pos.clone().setY(2.6), 'LEVEL UP', '#ffd76a')
       addEffect(burstFx(pos.clone().setY(0.5), 0xffd76a, 3, 10))
-      const si = SKILLS.findIndex((s) => s.level === lvl)
-      const unlock = si >= 0 ? ` Шинэ ур чадвар: ${SKILLS[si].name} [${(si + 1) % 10}]` : ''
+      const si = skills.findIndex((s) => s.level === lvl)
+      const unlock = si >= 0 ? ` Шинэ ур чадвар: ${skills[si].name} [${(si + 1) % 10}]` : ''
       say(`Түвшин ${lvl}!${unlock}${lvl === DRAGON_LEVEL ? ' Ойд луу сэрлээ…' : ''}`, 4000)
     }
 
@@ -330,7 +344,7 @@ export default function AsciiRpg() {
     }
 
     const hurtHero = (dmg: number) => {
-      if (isDead()) return
+      if (isDead() || dash) return
       hp -= dmg
       heroFlash = 0.15
       lastHurt = g.t
@@ -348,6 +362,13 @@ export default function AsciiRpg() {
       })
       effects.push({ spec, t0: g.t })
     }
+
+    // Dash (hero glides to a point, can't be hurt) and timed buffs.
+    let dash: { from: THREE.Vector3; to: THREE.Vector3; t0: number; dur: number } | null = null
+    const buffs: { power: number; speed: number; until: number; spirit: boolean }[] = []
+    let speedMul = 1
+    let spiritLv = 0
+    const facing = new THREE.Vector3(0, 0, 1)
 
     // The interface skills use to act on the world.
     const g: Game = {
@@ -387,6 +408,15 @@ export default function AsciiRpg() {
       },
       hurtHero,
       addEffect,
+      facing,
+      dash: (to, dur) => {
+        dash = { from: pos.clone(), to: to.clone().setY(0), t0: g.t, dur: Math.max(0.01, dur) }
+      },
+      buff: (o) => {
+        buffs.push({ power: o.power ?? 1, speed: o.speed ?? 1, until: g.t + o.dur, spirit: !!o.spirit })
+        if (o.spirit) say('Сүнсний горим!', 1500)
+      },
+      swing: (kind) => hero.attack(kind, g.t),
       addProjectile: (p) => {
         adoptLights(p.obj)
         scene.add(p.obj)
@@ -407,12 +437,11 @@ export default function AsciiRpg() {
 
     // Load saved progress.
     try {
-      const saved = JSON.parse(localStorage.getItem(SAVE_KEY) ?? 'null') as { lvl: number; xp: number } | null
+      const saved = JSON.parse(localStorage.getItem(saveKey) ?? 'null') as { lvl: number; xp: number } | null
       if (saved && saved.lvl >= 1) {
         lvl = saved.lvl
         xp = saved.xp
         maxHp = hp = maxHpAt(lvl)
-        g.power = 1 + 0.12 * (lvl - 1)
       }
     } catch {}
     let levelSynced = false
@@ -421,16 +450,17 @@ export default function AsciiRpg() {
     const faceAim = () => {
       yaw = Math.atan2(aim.x - pos.x, aim.z - pos.z)
       faceAimUntil = g.t + 0.5
-      castUntil = g.t + 0.3
+      facing.set(Math.sin(yaw), 0, Math.cos(yaw))
+      if (heroId === 'mage') hero.attack('cast', g.t)
       hero.root.rotation.y = yaw
-      hero.armR.rotation.x = -1.5
+      hero.pose(walk, 0, g.t)
       hero.root.updateMatrixWorld(true)
       hero.tip.getWorldPosition(tipPos)
     }
-    const ready = SKILLS.map(() => 0)
+    const ready = skills.map(() => 0)
     let baseReady = 0
     const castSkill = (i: number) => {
-      const s = SKILLS[i]
+      const s = skills[i]
       if (isDead()) return
       if (lvl < s.level) return say(`${s.name} — ${s.level}-р түвшинд нээгдэнэ`, 1500)
       if (g.t < ready[i]) return
@@ -486,6 +516,11 @@ export default function AsciiRpg() {
     }
     const onPointerUp = (e: PointerEvent) => {
       if (e.button === 0) mouseDown = false
+    }
+    let zoom = 1 // 1 = far (top-down), 0 = near (cinematic)
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault()
+      zoom = Math.max(0, Math.min(1, zoom + e.deltaY * 0.0012))
     }
     const ray = new THREE.Raycaster()
     const groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0)
@@ -583,13 +618,24 @@ export default function AsciiRpg() {
           ix += KEYS[k][0]
           iz += KEYS[k][1]
         }
-      const moving = !!(ix || iz)
-      if (moving) {
-        const l = Math.hypot(ix, iz)
-        pos.x += (ix / l) * SPEED * dt
-        pos.z += (iz / l) * SPEED * dt
+      // Buffs: multiply damage and speed while active; spirit mode fades the screen in and out.
+      for (let i = buffs.length - 1; i >= 0; i--) if (t > buffs[i].until) buffs.splice(i, 1)
+      g.power = (1 + 0.12 * (lvl - 1)) * buffs.reduce((m, b) => m * b.power, 1)
+      speedMul = buffs.reduce((m, b) => m * b.speed, 1)
+      spiritLv += ((buffs.some((b) => b.spirit) ? 1 : 0) - spiritLv) * Math.min(1, dt * 4)
+
+      const moving = !!(ix || iz) && !dash
+      if (dash) {
+        const k = Math.min(1, (t - dash.t0) / dash.dur)
+        pos.lerpVectors(dash.from, dash.to, k)
         collide(pos, HERO_R, obstacles)
-        walk += dt * 9
+        if (k >= 1) dash = null
+      } else if (moving) {
+        const l = Math.hypot(ix, iz)
+        pos.x += (ix / l) * SPEED * speedMul * dt
+        pos.z += (iz / l) * SPEED * speedMul * dt
+        collide(pos, HERO_R, obstacles)
+        walk += dt * 9 * speedMul
       } else walk += (Math.round(walk / Math.PI) * Math.PI - walk) * Math.min(1, dt * 10) // settle legs
 
       // Aim: ground point under the cursor.
@@ -603,22 +649,22 @@ export default function AsciiRpg() {
       let dy = targetYaw - yaw
       dy = Math.atan2(Math.sin(dy), Math.cos(dy))
       yaw += dy * Math.min(1, dt * 14)
+      if (t >= faceAimUntil) facing.set(Math.sin(yaw), 0, Math.cos(yaw))
 
       hero.root.position.copy(pos)
       hero.root.rotation.set(alive ? 0 : -Math.PI / 2, yaw, 0) // lies down when defeated
-      hero.animate(walk, moving ? 1 : 0)
-      hero.armR.rotation.x = t < castUntil ? -1.5 : -0.35 + Math.sin(walk) * 0.2
       heroFlash = Math.max(0, heroFlash - dt)
       for (const m of hero.mats) m.emissiveIntensity = heroFlash > 0 ? 1.2 : 0
+      hero.pose(walk, moving ? 1 : 0, t)
       hero.root.updateMatrixWorld(true)
       hero.tip.getWorldPosition(tipPos)
       if (alive && t - lastHurt > 4) hp = Math.min(maxHp, hp + maxHp * 0.02 * dt) // regen out of combat
 
       // Hold Mouse1 to keep attacking.
       if (alive && mouseDown && t >= baseReady) {
-        baseReady = t + BASE_ATTACK.cd
+        baseReady = t + base.cd
         faceAim()
-        BASE_ATTACK.cast(g)
+        base.cast(g)
       }
 
       // Spawning / despawning.
@@ -829,20 +875,20 @@ export default function AsciiRpg() {
       if (hpRef.current) hpRef.current.style.width = `${(hp / maxHp) * 100}%`
       if (hpText.current) hpText.current.textContent = `${Math.ceil(hp)} / ${maxHp}`
       if (xpRef.current) xpRef.current.style.width = `${(xp / xpToNext(lvl)) * 100}%`
-      SKILLS.forEach((s, i) => {
+      skills.forEach((s, i) => {
         const el = coolRefs.current[i]
         if (el) el.style.height = `${Math.max(0, (ready[i] - t) / s.cd) * 100}%`
       })
 
       // Camera and moon follow the hero; the moon's shadow box moves with it.
-      camera.position.copy(pos).add(CAM_OFFSET)
-      camera.lookAt(pos)
+      camera.position.copy(pos).add(tmp.lerpVectors(CAM_NEAR, CAM_FAR, zoom))
+      camera.lookAt(pos.x, 1.1 * (1 - zoom), pos.z)
       moon.position.copy(pos).add(MOON_OFFSET)
       moon.target.position.copy(pos)
       canopyCut.value.copy(pos)
       scene.updateMatrixWorld()
       syncLights()
-      ascii.render(scene, camera)
+      ascii.render(scene, camera, t, spiritLv)
       raf = requestAnimationFrame(frame)
     }
 
@@ -856,6 +902,7 @@ export default function AsciiRpg() {
     window.addEventListener('pointerup', onPointerUp)
     canvas.addEventListener('pointermove', onMove)
     canvas.addEventListener('pointerdown', onPointerDown)
+    canvas.addEventListener('wheel', onWheel, { passive: false })
     raf = requestAnimationFrame(frame)
     return () => {
       cancelAnimationFrame(raf)
@@ -868,6 +915,7 @@ export default function AsciiRpg() {
       window.removeEventListener('pointerup', onPointerUp)
       canvas.removeEventListener('pointermove', onMove)
       canvas.removeEventListener('pointerdown', onPointerDown)
+      canvas.removeEventListener('wheel', onWheel)
       scene.traverse((o) => {
         const m = o as THREE.Mesh
         if (!m.isMesh) return
@@ -879,12 +927,15 @@ export default function AsciiRpg() {
       })
       ascii.dispose()
       renderer.dispose()
+      renderer.forceContextLoss()
+      setDead(false)
     }
-  }, [])
+  }, [heroId])
 
   return (
     <>
       <canvas
+        key={heroId ?? 'menu'}
         ref={ref}
         className="absolute inset-0 h-full w-full cursor-crosshair"
         aria-label="ASCII ойн RPG"
@@ -899,12 +950,15 @@ export default function AsciiRpg() {
           className="font-mono text-[10px] text-zinc-500 hover:text-zinc-200"
           onClick={() => {
             try {
-              localStorage.removeItem(SAVE_KEY)
+              localStorage.removeItem(SAVE_KEY + heroId)
             } catch {}
             location.reload()
           }}
         >
           ↺ шинээр эхлэх
+        </button>
+        <button type="button" className="font-mono text-[10px] text-zinc-500 hover:text-zinc-200" onClick={() => setHeroId(null)}>
+          ⇄ баатар солих
         </button>
       </div>
       {toast && (
@@ -931,7 +985,7 @@ export default function AsciiRpg() {
           </div>
         </div>
         <div className="flex gap-1">
-          {SKILLS.map((s, i) => {
+          {kit.skills.map((s, i) => {
             const locked = level < s.level
             return (
               <div
@@ -954,6 +1008,24 @@ export default function AsciiRpg() {
           })}
         </div>
       </div>
+      {!heroId && (
+        <div className="absolute inset-0 flex flex-col items-center justify-center gap-6 bg-[#03040a] font-mono">
+          <h2 className="text-sm tracking-[0.3em] text-zinc-400">БААТРАА СОНГО</h2>
+          <div className="flex flex-wrap justify-center gap-3 px-4">
+            {HEROES.map((h) => (
+              <button
+                key={h.id}
+                type="button"
+                onClick={() => setHeroId(h.id)}
+                className="w-64 border border-zinc-700 bg-black/60 p-4 text-left transition-colors hover:border-zinc-300"
+              >
+                <div className="text-zinc-100">{h.name}</div>
+                <div className="mt-1 text-xs leading-relaxed text-zinc-500">{h.note}</div>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
     </>
   )
 }
